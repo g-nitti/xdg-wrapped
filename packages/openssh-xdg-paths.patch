@@ -1,0 +1,369 @@
+--- a/misc.c
++++ b/misc.c
+@@ -1350,6 +1350,98 @@
+ 	return ret;
+ }
+ 
++/* Return the absolute SSH directory from the environment, if set. */
++const char *
++xdg_ssh_dir(const char *variable)
++{
++	const char *dir = getenv(variable);
++
++	return dir != NULL && dir[0] == '/' ? dir : NULL;
++}
++
++static void
++strip_trailing_slashes(char *path)
++{
++	size_t len = strlen(path);
++
++	while (len > 1 && path[len - 1] == '/')
++		path[--len] = '\0';
++}
++
++/* Resolve a path beneath an XDG base directory. */
++char *
++ssh_xdg_default_path(const char *variable, const char *fallback,
++    const char *relative, const char *user_home)
++{
++	const char *base = getenv(variable);
++	char *dir, *result;
++
++	if (base != NULL && base[0] == '/')
++		fallback = "";
++	else {
++		base = getenv("HOME");
++		if (base == NULL || base[0] != '/')
++			base = user_home;
++		if (base == NULL || base[0] != '/')
++			return NULL;
++	}
++	dir = xstrdup(base);
++	strip_trailing_slashes(dir);
++	xasprintf(&result, "%s%s%s%s", dir, strcmp(dir, "/") == 0 ? "" : "/",
++	    fallback, relative);
++	free(dir);
++	return result;
++}
++
++/*
++ * Export the resolved client paths for expansion in ssh_config and for
++ * child processes.
++ */
++static void
++xdg_ssh_setdir(const char *variable, const char *base, const char *fallback,
++    const char *user_home)
++{
++	const char *override = getenv(variable);
++	char *dir;
++
++	if (override == NULL || *override == '\0') {
++		if ((dir = ssh_xdg_default_path(base, fallback, "ssh", user_home)) == NULL)
++			return;
++	} else {
++		if (*override != '/') {
++			error("%s must be an absolute path", variable);
++			exit(1);
++		}
++		dir = xstrdup(override);
++		strip_trailing_slashes(dir);
++	}
++	if (setenv(variable, dir, 1) == -1)
++		fatal("setenv %s: %s", variable, strerror(errno));
++	free(dir);
++}
++
++void
++ssh_init_user_dirs(const char *user_home)
++{
++	xdg_ssh_setdir("SSH_DATA_DIR", "XDG_DATA_HOME", ".local/share/",
++	    user_home);
++	xdg_ssh_setdir("SSH_STATE_DIR", "XDG_STATE_HOME", ".local/state/",
++	    user_home);
++}
++
++/* Place the basename of a built-in path in the XDG directory. */
++char *
++ssh_rebase_filename(const char *dir, const char *path)
++{
++	const char *basename = strrchr(path, '/');
++	char *result;
++
++	xasprintf(&result, "%s%s%s", dir,
++	    dir[strlen(dir) - 1] == '/' ? "" : "/",
++	    basename == NULL ? path : basename + 1);
++	return result;
++}
++
+ /*
+  * Expand a string with a set of %[char] escapes and/or ${ENVIRONMENT}
+  * substitutions.  A number of escapes may be specified as
+--- a/misc.h
++++ b/misc.h
+@@ -88,6 +88,10 @@
+ const char *fmt_timeframe(time_t t);
+ int	 tilde_expand(const char *, uid_t, char **);
+ char	*tilde_expand_filename(const char *, uid_t);
++void	 ssh_init_user_dirs(const char *);
++const char *xdg_ssh_dir(const char *);
++char	*ssh_xdg_default_path(const char *, const char *, const char *, const char *);
++char	*ssh_rebase_filename(const char *, const char *);
+ 
+ char	*dollar_expand(int *, const char *string, ...);
+ char	*percent_expand(const char *, ...) __attribute__((__sentinel__));
+--- a/readconf.c
++++ b/readconf.c
+@@ -478,8 +478,9 @@
+ add_identity_file(Options *options, const char *dir, const char *filename,
+     int userprovided)
+ {
++	const char *xdg_dir;
+ 	char *path;
+-	int i;
++	int len, i;
+ 
+ 	if (options->num_identity_files >= SSH_MAX_IDENTITY_FILES)
+ 		fatal("Too many identity files specified (max %d)",
+@@ -487,8 +488,16 @@
+ 
+ 	if (dir == NULL) /* no dir, filename is absolute */
+ 		path = xstrdup(filename);
+-	else if (xasprintf(&path, "%s%s", dir, filename) >= PATH_MAX)
+-		fatal("Identity file path %s too long", path);
++	else {
++		/* Preserve literal directory characters during token expansion. */
++		if ((xdg_dir = xdg_ssh_dir("SSH_DATA_DIR")) != NULL) {
++			path = ssh_rebase_filename("${SSH_DATA_DIR}", filename);
++			len = strlen(xdg_dir) + strlen(strrchr(path, '/'));
++		} else
++			len = xasprintf(&path, "%s%s", dir, filename);
++		if (len >= PATH_MAX)
++			fatal("Identity file path %s too long", path);
++	}
+ 
+ 	/* Avoid registering duplicates */
+ 	for (i = 0; i < options->num_identity_files; i++) {
+@@ -2957,10 +2966,15 @@
+ 			options->update_hostkeys = SSH_UPDATE_HOSTKEYS_NO;
+ 	}
+ 	if (options->num_user_hostfiles == 0) {
++		const char *dir = xdg_ssh_dir("SSH_STATE_DIR") == NULL ?
++		    NULL : "${SSH_STATE_DIR}";
++
+ 		options->user_hostfiles[options->num_user_hostfiles++] =
+-		    xstrdup(_PATH_SSH_USER_HOSTFILE);
++		    dir == NULL ? xstrdup(_PATH_SSH_USER_HOSTFILE) :
++		    ssh_rebase_filename(dir, _PATH_SSH_USER_HOSTFILE);
+ 		options->user_hostfiles[options->num_user_hostfiles++] =
+-		    xstrdup(_PATH_SSH_USER_HOSTFILE2);
++		    dir == NULL ? xstrdup(_PATH_SSH_USER_HOSTFILE2) :
++		    ssh_rebase_filename(dir, _PATH_SSH_USER_HOSTFILE2);
+ 	}
+ 	if (options->log_level == SYSLOG_LEVEL_NOT_SET)
+ 		options->log_level = SYSLOG_LEVEL_INFO;
+--- a/ssh.c
++++ b/ssh.c
+@@ -130,7 +130,7 @@
+  */
+ Options options;
+ 
+-/* optional user configfile */
++/* Optional configuration file argument from -F. */
+ char *config = NULL;
+ 
+ /*
+@@ -556,27 +556,45 @@
+ 		debug("no %s loaded from %s", message, path);
+ }
+ 
+-/*
+- * Read per-user configuration file.  Ignore the system wide config
+- * file if the user specifies a config file on the command line.
+- */
++static char *
++select_config_file(const char *user_home)
++{
++	const char *path;
++	char *config_file;
++	struct stat st;
++
++	if (config != NULL)
++		return xstrdup(config);
++	if ((path = getenv("SSH_CONFIG_FILE")) != NULL && *path != '\0')
++		return xstrdup(path);
++
++	config_file = ssh_xdg_default_path("XDG_CONFIG_HOME", ".config/", "ssh/config",
++	    user_home);
++	if (config_file != NULL && stat(config_file, &st) == 0 &&
++	    S_ISREG(st.st_mode))
++		return config_file;
++	free(config_file);
++	return NULL;
++}
++
++/* Read systemwide configuration only with the legacy per-user default. */
+ static void
+-process_config_files(const char *host_name, struct passwd *pw,
+-    int final_pass, int *want_final_pass)
++process_config_files(const char *config_file, const char *host_name,
++    struct passwd *pw, int final_pass, int *want_final_pass)
+ {
+ 	char *cmd, buf[PATH_MAX];
+ 	int r;
+ 
+ 	if ((cmd = sshbuf_dup_string(command)) == NULL)
+ 		fatal_f("sshbuf_dup_string failed");
+-	if (config != NULL) {
+-		if (strcasecmp(config, "none") != 0 &&
+-		    !read_config_file(config, pw, host, host_name, cmd,
++	if (config_file != NULL) {
++		if ((config == NULL || strcasecmp(config, "none") != 0) &&
++		    !read_config_file(config_file, pw, host, host_name, cmd,
+ 		    &options,
+ 		    SSHCONF_USERCONF | (final_pass ? SSHCONF_FINAL : 0),
+ 		    want_final_pass))
+ 			fatal("Can't open user config file %.100s: "
+-			    "%.100s", config, strerror(errno));
++			    "%.100s", config_file, strerror(errno));
+ 	} else {
+ 		r = snprintf(buf, sizeof buf, "%s/%s", pw->pw_dir,
+ 		    _PATH_SSH_USER_CONFFILE);
+@@ -623,7 +641,7 @@
+ 	int i, r, opt, exit_status, use_syslog, direct, timeout_ms;
+ 	int was_addr, config_test = 0, dump_pubkeys = 0, opt_terminated = 0, want_final_pass = 0;
+ 	int user_on_commandline = 0, user_was_default = 0, user_expanded = 0;
+-	char *p, *cp, *line, *argv0, *logfile, *args;
++	char *p, *cp, *line, *argv0, *logfile, *args, *config_file;
+ 	char cname[NI_MAXHOST], thishost[NI_MAXHOST];
+ 	struct stat st;
+ 	struct passwd *pw;
+@@ -668,6 +686,7 @@
+ 	}
+ 	/* Take a copy of the returned structure. */
+ 	pw = pwcopy(pw);
++	ssh_init_user_dirs(pw->pw_dir);
+ 
+ 	/*
+ 	 * Set our umask to something reasonable, as some files are created
+@@ -1184,7 +1203,9 @@
+ 	free(args);
+ 
+ 	/* Parse the configuration files */
+-	process_config_files(options.host_arg, pw, 0, &want_final_pass);
++	config_file = select_config_file(pw->pw_dir);
++	process_config_files(config_file, options.host_arg, pw, 0,
++	    &want_final_pass);
+ 	if (want_final_pass)
+ 		debug("configuration requests final Match pass");
+ 
+@@ -1253,7 +1274,7 @@
+ 		debug("re-parsing configuration");
+ 		free(options.hostname);
+ 		options.hostname = xstrdup(host);
+-		process_config_files(options.host_arg, pw, 1, NULL);
++		process_config_files(config_file, options.host_arg, pw, 1, NULL);
+ 		/*
+ 		 * Address resolution happens early with canonicalisation
+ 		 * enabled and the port number may have changed since, so
+@@ -1263,6 +1284,8 @@
+ 			set_addrinfo_port(addrs, options.port);
+ 	}
+ 
++	free(config_file);
++
+ 	/* Fill configuration defaults. */
+ 	if (fill_default_options(&options) != 0)
+ 		cleanup_exit(255);
+--- a/ssh-keygen.c
++++ b/ssh-keygen.c
+@@ -242,8 +242,8 @@
+ static void
+ ask_filename(struct passwd *pw, const char *prompt)
+ {
+-	char buf[1024];
+-	char *name = NULL;
++	char buf[1024], *path;
++	const char *name = NULL, *dir = xdg_ssh_dir("SSH_DATA_DIR");
+ 
+ 	if (key_type_name == NULL)
+ 		name = _PATH_SSH_CLIENT_ID_ED25519;
+@@ -277,8 +277,16 @@
+ 			fatal("bad key type");
+ 		}
+ 	}
+-	snprintf(identity_file, sizeof(identity_file),
+-	    "%s/%s", pw->pw_dir, name);
++	if (dir == NULL)
++		snprintf(identity_file, sizeof(identity_file),
++		    "%s/%s", pw->pw_dir, name);
++	else {
++		path = ssh_rebase_filename(dir, name);
++		if (strlcpy(identity_file, path, sizeof(identity_file)) >=
++		    sizeof(identity_file))
++			fatal("Identity file path %s too long", path);
++		free(path);
++	}
+ 	printf("%s (%s): ", prompt, identity_file);
+ 	fflush(stdout);
+ 	if (fgets(buf, sizeof(buf), stdin) == NULL)
+@@ -1291,7 +1299,11 @@
+ 	struct stat sb;
+ 
+ 	if (!have_identity) {
+-		cp = tilde_expand_filename(_PATH_SSH_USER_HOSTFILE, pw->pw_uid);
++		const char *dir = xdg_ssh_dir("SSH_STATE_DIR");
++
++		cp = dir == NULL ?
++		    tilde_expand_filename(_PATH_SSH_USER_HOSTFILE, pw->pw_uid) :
++		    ssh_rebase_filename(dir, _PATH_SSH_USER_HOSTFILE);
+ 		if (strlcpy(identity_file, cp, sizeof(identity_file)) >=
+ 		    sizeof(identity_file))
+ 			fatal("Specified known hosts path too long");
+@@ -3395,6 +3407,7 @@
+ 	if (!pw)
+ 		fatal("No user exists for uid %lu", (u_long)getuid());
+ 	pw = pwcopy(pw);
++	ssh_init_user_dirs(pw->pw_dir);
+ 	if (gethostname(hostname, sizeof(hostname)) == -1)
+ 		fatal("gethostname: %s", strerror(errno));
+ 
+--- a/hostfile.c
++++ b/hostfile.c
+@@ -497,19 +497,34 @@
+ }
+ 
+ /*
+- * Create user ~/.ssh directory if it doesn't exist and we want to write to it.
++ * Create the user SSH directory if it doesn't exist and we want to write to it.
+  * If notify is set, a message will be emitted if the directory is created.
+  */
+ void
+ hostfile_create_user_ssh_dir(const char *filename, int notify)
+ {
+ 	char *dotsshdir = NULL, *p;
+-	size_t len;
++	const char *dirs[] = {
++		xdg_ssh_dir("SSH_DATA_DIR"),
++		xdg_ssh_dir("SSH_STATE_DIR"),
++	};
++	const char *dir;
++	size_t i, len;
+ 	struct stat st;
+ 
+ 	if ((p = strrchr(filename, '/')) == NULL)
+ 		return;
+ 	len = p - filename;
++	for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
++		dir = dirs[i];
++		if (dir == NULL || strlen(dir) != len ||
++		    strncmp(filename, dir, len) != 0)
++			continue;
++		if (stat(dir, &st) == -1 && errno == ENOENT &&
++		    mkdir_path(dir, 0700) == 0 && notify)
++			logit("Created directory '%s'.", dir);
++		return;
++	}
+ 	dotsshdir = tilde_expand_filename("~/" _PATH_SSH_USER_DIR, getuid());
+ 	if (strlen(dotsshdir) > len || strncmp(filename, dotsshdir, len) != 0)
+ 		goto out; /* not ~/.ssh prefixed */
