@@ -4,7 +4,7 @@ A Nix flake with an XDG project environment helper and XDG-wrapped packages for 
 
 | Package | Commands | Behavior |
 | --- | --- | --- |
-| `codium-xdg` | `codium` | Defaults installed extensions to `$XDG_DATA_HOME/vscodium/extensions`, falling back to `~/.local/share/vscodium/extensions`. Set `VSCODE_EXTENSIONS` or pass `--extensions-dir` to choose another directory. The CLI flag takes precedence. The desktop launcher uses the same wrapper. |
+| `codium-xdg` | `codium` | Defaults installed extensions to `$XDG_DATA_HOME/vscodium/extensions`, falling back to `~/.local/share/vscodium/extensions`. When `VSCODE_PORTABLE` points to an existing directory, VSCodium supplies the default extensions path. Set `VSCODE_EXTENSIONS` or pass `--extensions-dir` to choose another directory. The CLI flag takes precedence. The desktop launcher uses the same wrapper. |
 | `ssh-xdg` | `ssh`, `scp`, `sftp`, `ssh-keygen` | Uses XDG paths for client configuration, default identity files, and the per-user known-hosts database. |
 | `xdg` | `xdg` | Creates project-local XDG environments and links selected entries from your current environment. |
 

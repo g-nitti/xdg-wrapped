@@ -16,7 +16,7 @@ symlinkJoin {
     rm "$out/bin/codium"
     cat > "$out/bin/codium" <<'SCRIPT'
     #!${runtimeShell}
-    if [ -z "''${VSCODE_EXTENSIONS-}" ]; then
+    if [ -z "''${VSCODE_EXTENSIONS-}" ] && [ ! -d "''${VSCODE_PORTABLE-}" ]; then
       case "''${XDG_DATA_HOME-}" in
         /*) VSCODE_EXTENSIONS="''${XDG_DATA_HOME%/}/vscodium/extensions" ;;
         *) VSCODE_EXTENSIONS="$HOME/.local/share/vscodium/extensions" ;;
