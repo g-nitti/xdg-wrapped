@@ -76,7 +76,7 @@ link() {
   destination=${destination%/}
 
   local -a sources=() targets=()
-  local index variable home source relative target existing parent prefix matched=0
+  local index variable home source relative target parent prefix matched=0
   for index in "${!variables[@]}"; do
     variable=${variables[index]}
     home=${!variable-}
@@ -92,11 +92,10 @@ link() {
     check_parents "$destination" "$relative"
     target=$destination/$relative
 
-    if [[ -L $target ]] && IFS= read -r -d '' existing < <(realpath -ez -- "$target" 2>/dev/null) &&
-      [[ $existing == "$source" ]]; then
-      continue
-    fi
     if [[ -e $target || -L $target ]]; then
+      if [[ -d $target && $target -ef $source ]]; then
+        continue
+      fi
       fail "already exists: $target"
     fi
     if [[ $target == "${source%/}/"* ]]; then
@@ -119,7 +118,9 @@ link() {
       prefix+=../
     done
     source=${sources[index]#"$parent/"}
-    ln -sT -- "./$prefix$source" "$target"
+    if ! ln -sT -- "./$prefix$source" "$target" 2>/dev/null; then
+      [[ -d $target && $target -ef ${sources[index]} ]] || fail "could not create link: $target"
+    fi
   done
 }
 

@@ -56,6 +56,27 @@ runCommand "xdg-tests" { nativeBuildInputs = [ xdg ]; } ''
   xdg link --include-cache "$moved" cache-only
   test "$(readlink -f "$moved/.xdg/.cache/cache-only")" = "$HOME/.cache/cache-only"
 
+  concurrent="$TMPDIR/concurrent project"
+  xdg link "$concurrent" vscodium/extensions &
+  firstLink=$!
+  xdg link "$concurrent" vscodium/extensions &
+  secondLink=$!
+  wait "$firstLink"
+  wait "$secondLink"
+  test "$(readlink -f "$concurrent/.xdg/.config/vscodium/extensions")" = "$HOME/.config/vscodium/extensions"
+  test "$(readlink -f "$concurrent/.xdg/.local/share/vscodium/extensions")" = "$XDG_DATA_HOME/vscodium/extensions"
+  test "$(readlink -f "$concurrent/.xdg/.local/state/vscodium/extensions")" = "$HOME/.local/state/vscodium/extensions"
+
+  mkdir -p "$moved/.xdg/.config/partly-scoped" "$XDG_DATA_HOME/partly-scoped" \
+    "$HOME/.local/state/partly-scoped"
+  XDG_CONFIG_HOME="$moved/.xdg/.config" xdg link "$moved" partly-scoped
+  test -d "$moved/.xdg/.config/partly-scoped"
+  test ! -L "$moved/.xdg/.config/partly-scoped"
+  test "$(readlink -f "$moved/.xdg/.local/share/partly-scoped")" = "$XDG_DATA_HOME/partly-scoped"
+  test "$(readlink -f "$moved/.xdg/.local/state/partly-scoped")" = "$HOME/.local/state/partly-scoped"
+  mkdir "$HOME/.config/partly-scoped"
+  expectFailure xdg link "$moved" partly-scoped
+
   mkdir "$TMPDIR/old ssh" "$TMPDIR/new ssh"
   ln -s "$TMPDIR/old ssh" "$XDG_DATA_HOME/ssh"
   xdg link "$moved" ssh
