@@ -39,14 +39,22 @@ runCommand "xdg-tests" { nativeBuildInputs = [ xdg ]; } ''
   export XDG_CONFIG_HOME=relative XDG_STATE_HOME=
   unset XDG_CACHE_HOME
   mkdir -p "$HOME/.config/vscodium/extensions" "$XDG_DATA_HOME/vscodium/extensions" \
-    "$HOME/.local/state/vscodium/extensions" "$HOME/.cache/vscodium/extensions"
+    "$HOME/.local/state/vscodium/extensions" "$HOME/.cache/vscodium/extensions" \
+    "$HOME/.cache/cache-only"
 
   xdg link "$moved" vscodium/extensions
   xdg link "$moved" vscodium/extensions
   test "$(readlink -f "$moved/.xdg/.config/vscodium/extensions")" = "$HOME/.config/vscodium/extensions"
   test "$(readlink -f "$moved/.xdg/.local/share/vscodium/extensions")" = "$XDG_DATA_HOME/vscodium/extensions"
   test "$(readlink -f "$moved/.xdg/.local/state/vscodium/extensions")" = "$HOME/.local/state/vscodium/extensions"
+  expectFailure xdg link "$moved" cache-only
+  test ! -e "$moved/.xdg/.cache"
+  test ! -L "$moved/.xdg/.cache"
+
+  xdg link --include-cache "$moved" vscodium/extensions
   test "$(readlink -f "$moved/.xdg/.cache/vscodium/extensions")" = "$HOME/.cache/vscodium/extensions"
+  xdg link --include-cache "$moved" cache-only
+  test "$(readlink -f "$moved/.xdg/.cache/cache-only")" = "$HOME/.cache/cache-only"
 
   mkdir "$TMPDIR/old ssh" "$TMPDIR/new ssh"
   ln -s "$TMPDIR/old ssh" "$XDG_DATA_HOME/ssh"

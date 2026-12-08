@@ -1,5 +1,5 @@
 usage() {
-  printf '%s\n' 'Usage: xdg init [--print] DEST' '       xdg link DEST NAME'
+  printf '%s\n' 'Usage: xdg init [--print] DEST' '       xdg link [--include-cache] DEST NAME'
 }
 
 fail() {
@@ -58,8 +58,15 @@ check_parents() {
 }
 
 link() {
+  local -a variables=(XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME)
+  local -a homes=(.config .local/share .local/state)
+  if [[ ${1-} == --include-cache ]]; then
+    variables+=(XDG_CACHE_HOME)
+    homes+=(.cache)
+    shift
+  fi
   [[ ${1-} != -- ]] || shift
-  [[ $# == 2 && -n $1 && -n $2 ]] || fail 'usage: xdg link DEST NAME'
+  [[ $# == 2 && -n $1 && -n $2 ]] || fail 'usage: xdg link [--include-cache] DEST NAME'
 
   local destination name=$2
   case /$name/ in
@@ -68,8 +75,6 @@ link() {
   IFS= read -r -d '' destination < <(realpath -mz -- "$1") || fail "invalid destination: $1"
   destination=${destination%/}
 
-  local -a variables=(XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME)
-  local -a homes=(.config .local/share .local/state .cache)
   local -a sources=() targets=()
   local index variable home source relative target existing parent prefix matched=0
   for index in "${!variables[@]}"; do

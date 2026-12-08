@@ -31,7 +31,7 @@ Add `/.xdg/` to your project’s `.gitignore` because runtime data can include S
 
 Use `xdg init --print DEST` to print the same shell fragment for inclusion in an existing or generated `.envrc`. Printing leaves the destination untouched.
 
-`xdg link DEST NAME` looks for the literal relative path `NAME` under each of the four current XDG homes. Unset, empty, or relative XDG variables fall back to `$HOME/.config`, `$HOME/.local/share`, `$HOME/.local/state`, and `$HOME/.cache` respectively. It links each matching directory into the corresponding project XDG home. Run it before entering the project to use your current environment as the source. The command can be repeated for the same links and fails if there are no matches or if a conflicting destination entry exists.
+`xdg link [--include-cache] DEST NAME` looks for the literal relative path `NAME` in the current XDG config, data, and state homes. Pass `--include-cache` to also search the cache home. Unset, empty, or relative XDG variables fall back to `$HOME/.config`, `$HOME/.local/share`, `$HOME/.local/state`, and `$HOME/.cache` respectively. It links each matching directory into the corresponding project XDG home. Run it before entering the project to use your current environment as the source. The command can be repeated for the same links and fails if there are no matches or if a conflicting destination entry exists.
 
 ### OpenSSH paths
 
