@@ -7,43 +7,49 @@ fail() {
   exit 1
 }
 
-envrc() {
-  cat <<'ENVRC'
-export XDG_CONFIG_HOME="$PWD/.xdg/.config"
-export XDG_DATA_HOME="$PWD/.xdg/.local/share"
-export XDG_STATE_HOME="$PWD/.xdg/.local/state"
-export XDG_CACHE_HOME="$PWD/.xdg/.cache"
-ENVRC
+xdg_assignments() {
+  local prefix=${1-}
+  cat <<ASSIGNMENTS
+${prefix}XDG_CONFIG_HOME="\$PWD/.xdg/.config"
+${prefix}XDG_DATA_HOME="\$PWD/.xdg/.local/share"
+${prefix}XDG_STATE_HOME="\$PWD/.xdg/.local/state"
+${prefix}XDG_CACHE_HOME="\$PWD/.xdg/.cache"
+ASSIGNMENTS
 }
 
 same_envrc() {
-  [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" <(envrc)
+  [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" <(xdg_assignments 'export ')
 }
+
+create_env_file() (
+  local target=$1 temporary
+  shift
+  temporary=$(mktemp -- "$target.XXXXXXXX") || return
+  trap 'rm -f -- "$temporary"' EXIT
+  xdg_assignments "$@" > "$temporary" || return
+  ln -T -- "$temporary" "$target" 2>/dev/null
+)
 
 init() {
   if [[ ${1-} == --print ]]; then
     [[ $# == 2 && -n $2 ]] || fail 'usage: xdg init [--print] DEST'
-    envrc
+    xdg_assignments 'export '
     return
   fi
   [[ ${1-} != -- ]] || shift
   [[ $# == 1 && -n $1 ]] || fail 'usage: xdg init [--print] DEST'
 
-  local target=$1/.envrc temporary
-  if [[ -e $target || -L $target ]]; then
-    same_envrc "$target" || fail "already exists: $target"
-    return
+  local envrc=$1/.envrc env_local=$1/.env.local
+  if [[ -e $envrc || -L $envrc ]]; then
+    same_envrc "$envrc" || fail "already exists: $envrc"
+  else
+    mkdir -p -- "$1"
+    create_env_file "$envrc" 'export ' || same_envrc "$envrc" || fail "could not create $envrc"
   fi
 
-  mkdir -p -- "$1"
-  temporary=$(mktemp -- "$1/.envrc.XXXXXXXX")
-  trap 'rm -f -- "$temporary"' EXIT
-  envrc > "$temporary"
-  if ! ln -T -- "$temporary" "$target"; then
-    same_envrc "$target" || fail "could not create $target"
+  if [[ ! -f $env_local ]]; then
+    create_env_file "$env_local" || [[ -f $env_local ]] || fail "could not create $env_local"
   fi
-  rm -- "$temporary"
-  trap - EXIT
 }
 
 check_parents() {

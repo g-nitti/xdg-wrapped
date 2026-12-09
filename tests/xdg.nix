@@ -15,8 +15,17 @@ runCommand "xdg-tests" { nativeBuildInputs = [ xdg ]; } ''
   test ! -e "$project"
   xdg init "$project"
   cmp fragment "$project/.envrc"
+  sed 's/^export //' fragment > assignments
+  cmp assignments "$project/.env.local"
+  rm "$project/.env.local"
+  xdg init "$project"
+  cmp assignments "$project/.env.local"
+
+  printf 'XDG_CACHE_HOME=/custom/cache\n' > "$project/.env.local"
+  cp "$project/.env.local" local-settings
   xdg init "$project"
   cmp fragment "$project/.envrc"
+  cmp local-settings "$project/.env.local"
 
   printf '\n# Local additions\n' >> "$project/.envrc"
   cp "$project/.envrc" original

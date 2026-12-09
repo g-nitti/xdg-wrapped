@@ -18,7 +18,7 @@ cd ./project
 direnv allow
 ```
 
-`xdg init DEST` creates a standalone `.envrc` in the destination. Running it again succeeds if the file already has the generated contents. Existing custom files are preserved. The file exports paths under the project's `.xdg/` directory when loaded, so it can move with the project.
+`xdg init DEST` creates a standalone `.envrc` and a `.env.local` in the destination. The `.envrc` exports paths under the project's `.xdg/` directory, and `.env.local` contains the same four assignments in dotenv syntax. Running `xdg init` again succeeds if `.envrc` still has the generated contents and preserves an existing `.env.local`.
 
 | Variable | Project path |
 | --- | --- |
