@@ -9,12 +9,12 @@ symlinkJoin {
   inherit (vscodium) version;
   paths = [ vscodium ];
   meta = vscodium.meta // {
-    mainProgram = "codium";
+    mainProgram = "codium-xdg";
   };
 
   postBuild = ''
     rm "$out/bin/codium"
-    cat > "$out/bin/codium" <<'SCRIPT'
+    cat > "$out/bin/codium-xdg" <<'SCRIPT'
     #!${runtimeShell}
     if [ -z "''${VSCODE_EXTENSIONS-}" ] && [ ! -d "''${VSCODE_PORTABLE-}" ]; then
       case "''${XDG_DATA_HOME-}" in
@@ -25,12 +25,12 @@ symlinkJoin {
     fi
     exec "${vscodium}/bin/codium" "$@"
     SCRIPT
-    chmod +x "$out/bin/codium"
+    chmod +x "$out/bin/codium-xdg"
 
     for desktopFile in "${vscodium}/share/applications/"*.desktop; do
       target="$out/share/applications/''${desktopFile##*/}"
       rm "$target"
-      sed -E "s@^((Try)?Exec=)([^[:space:]]*/bin/)?codium([[:blank:]]|$)@\1$out/bin/codium\4@" \
+      sed -E "s@^((Try)?Exec=)([^[:space:]]*/bin/)?codium([[:blank:]]|$)@\1$out/bin/codium-xdg\4@" \
         "$desktopFile" > "$target"
     done
   '';
